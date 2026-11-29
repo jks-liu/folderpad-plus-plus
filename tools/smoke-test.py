@@ -292,7 +292,7 @@ def main():
 
         time.sleep(.4)
         print('Initial tabs:', labels(), 'rows:', row_text(), flush=True)
-        wait_for(lambda: labels() == ['项目 (1)', 'nested (1)', 'Other (1)'], 'Initial ownership incorrect')
+        wait_for(lambda: labels() == ['项目 (1)', 'nested (1)', 'Other (1)', 'Unsaved (0)'], 'Initial ownership incorrect')
         check(True, 'load DLL; Unicode folders; nested ownership; prefix boundary')
         # Send DBLCLK directly while another tab remains selected: hit-testing
         # must use the clicked folder, including Unicode and spaces in its path.
@@ -336,18 +336,35 @@ def main():
                        original_rect.bottom - original_rect.top, 0x16)
         send(hwnd, 0x111, 10002, 0)
         time.sleep(.25)
-        check(labels() == ['项目 (1)', 'nested (1)', 'Other (1)'], 'clone into second view is deduplicated')
+        check(labels() == ['项目 (1)', 'nested (1)', 'Other (1)', 'Unsaved (0)'], 'clone into second view is deduplicated')
         send(hwnd, 0x111, 41001, 0)
-        wait_for(lambda: labels()[-1] == 'Other (2)', 'Unsaved document missing')
-        wait_for(lambda: send(tab, 0x130b, 0, 0) == 2, 'Unsaved document tab not selected')
-        check(send(tab, 0x130b, 0, 0) == 2, 'unsaved document belongs to Other')
+        wait_for(lambda: labels()[-2:] == ['Other (1)', 'Unsaved (1)'], 'Unsaved document missing')
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 3, 'Unsaved document tab not selected')
+        check(row_text() == [current_path()] and not u.IsWindowEnabled(u.GetDlgItem(panel, 202)),
+              'a new document appears in the nonremovable Unsaved tab')
+        draft = '未保存草稿.txt'
+        assert send(hwnd, NPP + 115, send(hwnd, NPP + 60, 0, 0), remote.write((draft + '\0').encode('utf-16-le')))
+        wait_for(lambda: row_text() == [draft], 'Renamed draft disappeared from Unsaved')
+        remote.click_item(tab, 0x130a, 2)
+        wait_for(lambda: row_text() == [str(paths[2])] and current_path() == str(paths[2]), 'Other did not activate its file')
+        remote.click_item(tab, 0x130a, 3)
+        wait_for(lambda: row_text() == [draft] and current_path() == draft, 'Unsaved did not restore its draft')
+        check(labels()[-2:] == ['Other (1)', 'Unsaved (1)'], 'Other and Unsaved show disjoint lists and restore their documents')
         target = project / 'saved.txt'
         ptr = remote.write((str(target) + '\0').encode('utf-16-le'))
         check(send(hwnd, NPP + 78, 0, ptr) != 0, 'save new document')
-        wait_for(lambda: labels()[0] == '项目 (2)', 'Save As did not update ownership')
+        wait_for(lambda: labels() == ['项目 (2)', 'nested (1)', 'Other (1)', 'Unsaved (0)'], 'Save As did not update ownership')
         wait_for(lambda: send(tab, 0x130b, 0, 0) == 0, 'Saved document tab not selected')
-        check(send(tab, 0x130b, 0, 0) == 0, 'Save As automatically regroups document')
-        assert row_text() == ['一.txt', 'saved.txt']
+        check(row_text() == ['一.txt', 'saved.txt'] and target.is_file(), 'first save inside an added folder moves the draft to its folder tab')
+        send(hwnd, 0x111, 41001, 0)
+        wait_for(lambda: labels()[-1] == 'Unsaved (1)', 'Second draft missing')
+        outside_target = outside / 'new 1'
+        assert send(hwnd, NPP + 78, 0, remote.write((str(outside_target) + '\0').encode('utf-16-le')))
+        wait_for(lambda: labels()[-2:] == ['Other (2)', 'Unsaved (0)'] and send(tab, 0x130b, 0, 0) == 2,
+                 'First save outside an added folder did not move the draft to Other')
+        check(str(outside_target) in row_text() and outside_target.is_file(), 'first save outside added folders moves the draft to Other')
+        send(hwnd, 0x111, 41003, 0)
+        wait_for(lambda: labels()[-2:] == ['Other (1)', 'Unsaved (0)'], 'Closed outside file remained listed')
         # Activate files through the host, then select the groups through the panel.
         # The project must restore its last active file even though it is the second row.
         send(hwnd, NPP + 28, 0, 1)
@@ -376,13 +393,13 @@ def main():
         combo = u.GetDlgItem(dialog, 302)
         send(combo, 0x14e, 2, 0)
         send(dialog, 0x111, 2, 0)
-        check(labels()[-1] == 'Other (1)', 'cancel settings leaves language unchanged')
+        check(labels()[-2:] == ['Other (1)', 'Unsaved (0)'], 'cancel settings leaves language unchanged')
         dialog = settings_window()
         combo = u.GetDlgItem(dialog, 302)
         check(send(combo, 0x147, 0, 0) == 1, 'settings reloads persisted language')
         send(combo, 0x14e, 2, 0)
         send(dialog, 0x111, 1, 0)
-        check(labels()[-1] == '其它 (1)', 'Chinese language switches immediately')
+        check(labels()[-2:] == ['其它 (1)', '未保存 (0)'], 'Chinese language switches both special tabs immediately')
         send(hwnd, 0x111, 41003, 0)
         wait_for(lambda: labels()[0] == '项目 (1)', 'Closed file remained listed')
         check(True, 'close notification removes file')
@@ -420,13 +437,13 @@ def main():
         send(hwnd, NPP + 28, 0, 1)
         wait_for(lambda: send(tab, 0x130b, 0, 0) == 1, 'Cannot select nested document')
         send(u.GetDlgItem(panel, 202), 0xf5, 0, 0)
-        wait_for(lambda: labels() == ['项目 (2)', '其它 (1)'], 'Remove tab failed to reassign')
+        wait_for(lambda: labels() == ['项目 (2)', '其它 (1)', '未保存 (0)'], 'Remove tab failed to reassign')
         check(send(hwnd, NPP + 7, 0, 0) >= 3, 'remove tab leaves documents open')
         remote.close()
         send(hwnd, 0x10, 0, 0)
         proc.wait(timeout=30)
         proc, hwnd, tab, remote = launch(paths)
-        wait_for(lambda: send(tab, 0x1304, 0, 0) == 2, 'Persisted folders not restored')
+        wait_for(lambda: labels() == ['项目 (2)', '其它 (1)', '未保存 (0)'], 'Persisted folders and language not restored')
         saved = conf.read_text(encoding='utf-16')
         assert 'Language=2' in saved and 'Count=1' in saved
         checks.append('restart restores folders and language')
@@ -454,7 +471,7 @@ def main():
         time.sleep(.8)  # Native shell dialog initializes its filename controls asynchronously.
         wait_for(lambda: u.GetDlgItem(picker, 1), 'Folder picker accept button missing')
         u.PostMessageW(picker, 0x111, 1, 0)
-        wait_for(lambda: send(tab, 0x1304, 0, 0) == 3, 'Adding folder through picker failed')
+        wait_for(lambda: labels() == ['项目 (1)', 'nested (1)', '其它 (1)', '未保存 (0)'], 'Adding folder through picker failed')
         time.sleep(.2)
         saved = conf.read_text(encoding='utf-16')
         assert 'Count=2' in saved and f'1={nested}' in saved
@@ -520,6 +537,8 @@ def main():
         send(editor, 2282, len(change), remote.write(change))  # SCI_APPENDTEXT
         try:
             assert send(editor, 2159, 0, 0), 'Test document was not marked modified'  # SCI_GETMODIFY
+            check(labels()[-1] == '未保存 (0)' and dirty.name in row_text(),
+                  'changes to an existing file keep it in its folder tab')
             row = row_text().index(dirty.name)
             assert send(listing, 0x1013, row, 0)
             remote.click_item(listing, 0x100e, row, right=True)
@@ -559,6 +578,21 @@ def main():
         time.sleep(.2)  # Confirm the selection survives the deferred host refresh.
         check(send(tab, 0x130b, 0, 0) == 1 and current_path() == str(paths[2]) and not row_text(),
               'selecting an empty tab leaves the editor document unchanged')
+        remote.click_item(tab, 0x130a, 3, double=True)
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 3, 'Empty Unsaved tab was not selected')
+        check(current_path() == str(paths[2]) and not row_text() and not owned_dialog(),
+              'selecting the empty Unsaved tab leaves the editor document unchanged')
+
+        for remaining in (3, 2):
+            remote.click_item(tab, 0x130a, 0)
+            wait_for(lambda: u.IsWindowEnabled(u.GetDlgItem(panel, 202)), 'Folder tab did not become removable')
+            send(u.GetDlgItem(panel, 202), 0xf5, 0, 0)
+            wait_for(lambda: len(labels()) == remaining, 'Folder tab was not removed')
+        send(hwnd, 0x111, 41001, 0)
+        wait_for(lambda: labels()[-1] == '未保存 (1)' and send(tab, 0x130b, 0, 0) == 1,
+                 'Draft was not selected with no folder tabs')
+        check(len(labels()) == 2 and labels()[0].startswith('其它 (') and row_text() == [current_path()],
+              'Other and Unsaved work with no added folders')
 
         report = {'passed': len(checks), 'checks': checks, 'artifacts': str(base)}
         (base / 'result.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')

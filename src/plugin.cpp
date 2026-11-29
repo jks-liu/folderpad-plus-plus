@@ -83,7 +83,17 @@ void load() {
         if (!p.empty() && std::none_of(folders.begin(), folders.end(), [&](const auto& v) { return folderpad::equal(v, p); })) folders.push_back(p);
     }
 }
-int selectedGroup() { int i = TabCtrl_GetCurSel(tabs); return i >= 0 && i < static_cast<int>(folders.size()) ? i : -1; }
+int groupForTab(int index) {
+    const int folderCount = static_cast<int>(folders.size());
+    if (index >= 0 && index < folderCount) return index;
+    return index == folderCount + 1 ? folderpad::unsavedGroup : folderpad::otherGroup;
+}
+int tabForGroup(int group) {
+    const int folderCount = static_cast<int>(folders.size());
+    if (group >= 0 && group < folderCount) return group;
+    return folderCount + (group == folderpad::unsavedGroup ? 1 : 0);
+}
+int selectedGroup() { return groupForTab(TabCtrl_GetCurSel(tabs)); }
 void layout() {
     if (!panel || !tabs) return;
     RECT r{}; GetClientRect(panel, &r);
@@ -140,7 +150,11 @@ void renderRows(UINT_PTR active) {
         ListView_InsertItem(files, &item); rows.push_back(d.id);
     }
     selectActiveRow(active);
-    SetWindowTextW(pathLabel, group >= 0 ? folders[group].c_str() : tr(L"Unassigned and unsaved documents", L"未归属文件和未保存文档"));
+    const wchar_t* description;
+    if (group >= 0) description = folders[group].c_str();
+    else if (group == folderpad::unsavedGroup) description = tr(L"New documents that have never been saved", L"尚未首次保存的新建文档");
+    else description = tr(L"Open files outside added folders", L"未归属已添加文件夹的文件");
+    SetWindowTextW(pathLabel, description);
     SetWindowTextW(emptyLabel, tr(L"No open documents in this tab.", L"此标签中没有已打开的文档。"));
     EnableWindow(removeButton, group >= 0);
     ShowWindow(emptyLabel, rows.empty() ? SW_SHOW : SW_HIDE);
@@ -202,7 +216,7 @@ void refresh(TabSelection selection, bool reloadDocuments = true) {
             if (len <= 0) continue;
             std::wstring p(static_cast<size_t>(len) + 1, L'\0');
             npp(NPPM_GETFULLPATHFROMBUFFERID, id, reinterpret_cast<LPARAM>(p.data())); p.resize(wcslen(p.c_str()));
-            documents.push_back({id, p, folderpad::owner(p, folders)});
+            documents.push_back({id, p, folderpad::documentGroup(p, folders)});
         }
     }
     auto active = static_cast<UINT_PTR>(npp(NPPM_GETCURRENTBUFFERID));
@@ -211,19 +225,22 @@ void refresh(TabSelection selection, bool reloadDocuments = true) {
     } else if (selection == TabSelection::RestoreDocument) {
         active = restoreTabDocument(selected, active);
     }
-    int index = selected >= 0 && selected < static_cast<int>(folders.size()) ? selected : static_cast<int>(folders.size());
+    int index = tabForGroup(selected);
     if (!rebuild) {
         if (selection != TabSelection::RestoreDocument && index == TabCtrl_GetCurSel(tabs)) selectActiveRow(active);
         else { TabCtrl_SetCurSel(tabs, index); layout(); renderRows(active); }
         return;
     }
     TabCtrl_DeleteAllItems(tabs);
-    for (size_t i = 0; i <= folders.size(); ++i) {
-        int group = i == folders.size() ? -1 : static_cast<int>(i);
+    for (int i = 0; i <= tabForGroup(folderpad::unsavedGroup); ++i) {
+        int group = groupForTab(i);
         auto count = std::count_if(documents.begin(), documents.end(), [group](const auto& d) { return d.group == group; });
-        auto label = group < 0 ? std::wstring(tr(L"Other", L"其它")) : folderpad::leaf(folders[i]);
+        std::wstring label;
+        if (group >= 0) label = folderpad::leaf(folders[group]);
+        else if (group == folderpad::unsavedGroup) label = tr(L"Unsaved", L"未保存");
+        else label = tr(L"Other", L"其它");
         label += L" (" + std::to_wstring(count) + L")";
-        TCITEMW item{}; item.mask = TCIF_TEXT; item.pszText = label.data(); TabCtrl_InsertItem(tabs, static_cast<int>(i), &item);
+        TCITEMW item{}; item.mask = TCIF_TEXT; item.pszText = label.data(); TabCtrl_InsertItem(tabs, i, &item);
     }
     TabCtrl_SetCurSel(tabs, index);
     layout(); renderRows(active);

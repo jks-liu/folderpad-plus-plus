@@ -13,7 +13,11 @@ int main() {
     check(owner(L"c:/WORK/nested/a.txt", roots) == 1, "longest and case insensitive");
     check(owner(L"C:\\work-other\\a.txt", roots) == -1, "directory boundary");
     check(owner(L"C:\\work", roots) == -1, "root itself is not a child");
-    check(owner(L"new 1", roots) == -1, "unsaved document");
+    check(documentGroup(L"new 1", roots) == unsavedGroup, "unsaved document");
+    check(documentGroup(L"draft.txt", {}) == unsavedGroup, "renamed unsaved document without folders");
+    check(documentGroup(L"C:\\outside\\new 1", roots) == otherGroup, "real file with untitled-looking name");
+    check(documentGroup(L"C:\\work\\nested\\draft.txt", roots) == 1, "saved document uses deepest folder");
+    check(documentGroup(L"//server/share/项目/draft.txt", roots) == 3, "UNC document with forward slashes");
     check(owner(L"D:\\a.txt", roots) == 2, "drive root");
     check(owner(L"\\\\server\\share\\项目\\中文.txt", roots) == 3, "UNC unicode");
     check(owner(L"C:\\work\\nested\\..\\a.txt", roots) == 0, "dot segments");
