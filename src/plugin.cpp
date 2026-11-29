@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <algorithm>
@@ -27,6 +28,9 @@ std::vector<std::wstring> folders;
 struct Document { UINT_PTR id; std::wstring path; int group; };
 std::vector<Document> documents;
 std::vector<UINT_PTR> rows;
+std::unordered_map<UINT_PTR, size_t> activationOrder;
+size_t activationSequence = 0;
+enum class TabSelection { Keep, FollowActive, RestoreDocument };
 int language = 0; // 0: host, 1: English, 2: Chinese
 bool chinese = false, visible = true, ready = false, rebuilding = false, followPending = false;
 bool reloadDocumentsPending = false, closingDocument = false;
@@ -165,7 +169,26 @@ std::vector<UINT_PTR> openBufferIds() {
     }
     return ids;
 }
-void refresh(bool follow, bool reloadDocuments = true) {
+void rememberActivation(UINT_PTR id) {
+    if (id) activationOrder[id] = ++activationSequence;
+}
+bool activateDocument(UINT_PTR id);
+UINT_PTR restoreTabDocument(int group, UINT_PTR active) {
+    UINT_PTR target = 0;
+    size_t latest = 0;
+    for (const auto& document : documents) {
+        if (document.group != group) continue;
+        if (document.id == active) return active;
+        auto entry = activationOrder.find(document.id);
+        size_t order = entry != activationOrder.end() ? entry->second : 0;
+        if (!target || order > latest) {
+            target = document.id;
+            latest = order;
+        }
+    }
+    return target && activateDocument(target) ? target : active;
+}
+void refresh(TabSelection selection, bool reloadDocuments = true) {
     if (!panel) return;
     int selected = selectedGroup();
     auto ids = openBufferIds();
@@ -183,10 +206,14 @@ void refresh(bool follow, bool reloadDocuments = true) {
         }
     }
     auto active = static_cast<UINT_PTR>(npp(NPPM_GETCURRENTBUFFERID));
-    if (follow) for (const auto& d : documents) if (d.id == active) selected = d.group;
+    if (selection == TabSelection::FollowActive) {
+        for (const auto& d : documents) if (d.id == active) selected = d.group;
+    } else if (selection == TabSelection::RestoreDocument) {
+        active = restoreTabDocument(selected, active);
+    }
     int index = selected >= 0 && selected < static_cast<int>(folders.size()) ? selected : static_cast<int>(folders.size());
     if (!rebuild) {
-        if (index == TabCtrl_GetCurSel(tabs)) selectActiveRow(active);
+        if (selection != TabSelection::RestoreDocument && index == TabCtrl_GetCurSel(tabs)) selectActiveRow(active);
         else { TabCtrl_SetCurSel(tabs, index); layout(); renderRows(active); }
         return;
     }
@@ -205,7 +232,7 @@ void translate() {
     detectLanguage();
     SetWindowTextW(addButton, tr(L"Add folder...", L"添加文件夹…"));
     SetWindowTextW(removeButton, tr(L"Remove tab", L"移除标签"));
-    refresh(false);
+    refresh(TabSelection::Keep);
 }
 INT_PTR CALLBACK settingsProc(HWND hwnd, UINT msg, WPARAM w, LPARAM) {
     if (msg == WM_INITDIALOG) {
@@ -382,7 +409,7 @@ void addFolder() {
                         auto it = std::find_if(folders.begin(), folders.end(), [&](const auto& p) { return folderpad::equal(p, path); });
                         int index = static_cast<int>(it - folders.begin());
                         if (it == folders.end()) { folders.push_back(path); save(); }
-                        refresh(false); TabCtrl_SetCurSel(tabs, index); renderRows();
+                        refresh(TabSelection::Keep); TabCtrl_SetCurSel(tabs, index); renderRows();
                     }
                 }
                 item->Release();
@@ -419,7 +446,7 @@ INT_PTR CALLBACK dialogProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             KillTimer(hwnd, refreshTimer);
             bool follow = followPending, reloadDocuments = reloadDocumentsPending;
             followPending = reloadDocumentsPending = false;
-            refresh(follow, reloadDocuments);
+            refresh(follow ? TabSelection::FollowActive : TabSelection::Keep, reloadDocuments);
         }
         return TRUE;
     case closeRowMessage:
@@ -434,13 +461,20 @@ INT_PTR CALLBACK dialogProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (LOWORD(w) == 201) addFolder();
         else if (LOWORD(w) == 202) {
             int group = selectedGroup();
-            if (group >= 0) { folders.erase(folders.begin() + group); save(); refresh(true); }
+            if (group >= 0) { folders.erase(folders.begin() + group); save(); refresh(TabSelection::FollowActive); }
         }
         return TRUE;
     case WM_NOTIFY: {
         auto* nm = reinterpret_cast<NMHDR*>(l);
         if (nm->code == DMN_CLOSE) { visible = false; save(); npp(NPPM_SETMENUITEMCHECK, commands[0]._cmdID, FALSE); return TRUE; }
-        if (nm->hwndFrom == tabs && nm->code == TCN_SELCHANGE) { layout(); renderRows(); return TRUE; }
+        if (nm->hwndFrom == tabs && nm->code == TCN_SELCHANGE) {
+            // The user's selection takes precedence over a pending follow, but still needs fresh documents.
+            KillTimer(hwnd, refreshTimer);
+            bool reloadDocuments = reloadDocumentsPending;
+            followPending = reloadDocumentsPending = false;
+            refresh(TabSelection::RestoreDocument, reloadDocuments);
+            return TRUE;
+        }
         if (nm->hwndFrom == files && (nm->code == NM_CLICK || nm->code == NM_DBLCLK)) { activateRow(); return TRUE; }
         if (nm->hwndFrom == files && nm->code == NM_RCLICK) {
             LVHITTESTINFO hit{};
@@ -474,7 +508,7 @@ void ensurePanel() {
     dock.uMask = DWS_DF_CONT_LEFT; dock.pszModuleName = L"folderpad++.dll";
     npp(NPPM_DMMREGASDCKDLG, 0, reinterpret_cast<LPARAM>(&dock));
 }
-void showPanel() { ensurePanel(); if (panel) { visible = true; npp(NPPM_DMMSHOW, 0, reinterpret_cast<LPARAM>(panel)); npp(NPPM_SETMENUITEMCHECK, commands[0]._cmdID, TRUE); refresh(true); if (ready) save(); } }
+void showPanel() { ensurePanel(); if (panel) { visible = true; npp(NPPM_DMMSHOW, 0, reinterpret_cast<LPARAM>(panel)); npp(NPPM_SETMENUITEMCHECK, commands[0]._cmdID, TRUE); refresh(TabSelection::FollowActive); if (ready) save(); } }
 void togglePanel() {
     if (!panel || !visible) showPanel();
     else { visible = false; npp(NPPM_DMMHIDE, 0, reinterpret_cast<LPARAM>(panel)); npp(NPPM_SETMENUITEMCHECK, commands[0]._cmdID, FALSE); save(); }
@@ -496,11 +530,25 @@ extern "C" __declspec(dllexport) LRESULT messageProc(UINT, WPARAM, LPARAM) { ret
 extern "C" __declspec(dllexport) void beNotified(SCNotification* notification) {
     if (!notification) return;
     switch (notification->nmhdr.code) {
-    case NPPN_READY: load(); detectLanguage(); ready = true; ensurePanel(); if (visible) showPanel(); else npp(NPPM_DMMHIDE, 0, reinterpret_cast<LPARAM>(panel)); break;
+    case NPPN_READY:
+        load(); detectLanguage(); ready = true;
+        rememberActivation(static_cast<UINT_PTR>(npp(NPPM_GETCURRENTBUFFERID)));
+        ensurePanel();
+        if (visible) showPanel(); else npp(NPPM_DMMHIDE, 0, reinterpret_cast<LPARAM>(panel));
+        break;
     case NPPN_SHUTDOWN: ready = false; if (panel) { KillTimer(panel, refreshTimer); DestroyWindow(panel); } break;
     case NPPN_NATIVELANGCHANGED: if (panel && language == 0) translate(); break;
-    case NPPN_BUFFERACTIVATED: queueRefresh(true, false); break;
+    case NPPN_BUFFERACTIVATED:
+        rememberActivation(notification->nmhdr.idFrom);
+        queueRefresh(true, false);
+        break;
     case NPPN_FILESAVED: case NPPN_FILERENAMED: queueRefresh(true); break;
-    case NPPN_FILEOPENED: case NPPN_FILECLOSED: case NPPN_FILEDELETED: case NPPN_DOCORDERCHANGED: queueRefresh(false); break;
+    case NPPN_FILECLOSED:
+        // Retain the history while another view still contains this buffer.
+        if (static_cast<int>(npp(NPPM_GETPOSFROMBUFFERID, notification->nmhdr.idFrom, 0)) < 0)
+            activationOrder.erase(notification->nmhdr.idFrom);
+        queueRefresh(false);
+        break;
+    case NPPN_FILEOPENED: case NPPN_FILEDELETED: case NPPN_DOCORDERCHANGED: queueRefresh(false); break;
     }
 }

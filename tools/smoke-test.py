@@ -281,6 +281,11 @@ def main():
                 result.append(remote.read_text())
             return result
 
+        def current_path():
+            active = send(hwnd, NPP + 60, 0, 0)
+            send(hwnd, NPP + 58, active, remote.address + 4096)
+            return remote.read_text()
+
         def check(condition, name):
             assert condition, f'{name}: tabs={labels()}, rows={row_text()}'
             checks.append(name)
@@ -342,6 +347,30 @@ def main():
         wait_for(lambda: labels()[0] == '项目 (2)', 'Save As did not update ownership')
         wait_for(lambda: send(tab, 0x130b, 0, 0) == 0, 'Saved document tab not selected')
         check(send(tab, 0x130b, 0, 0) == 0, 'Save As automatically regroups document')
+        assert row_text() == ['一.txt', 'saved.txt']
+        # Activate files through the host, then select the groups through the panel.
+        # The project must restore its last active file even though it is the second row.
+        send(hwnd, NPP + 28, 0, 1)
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 1, 'Nested tab did not follow host activation')
+        for index, expected in ((0, target), (2, paths[2]), (0, target)):
+            remote.click_item(tab, 0x130a, index)
+            wait_for(lambda: send(tab, 0x130b, 0, 0) == index and current_path() == str(expected),
+                     f'Tab {index} did not restore {expected.name}')
+        check(send(listing, 0x102c, 1, 3) == 3, 'folder tabs and Other restore their last active documents')
+        # Select a different file through the list, then leave the group immediately.
+        selected = LVITEM(state=3, stateMask=3)
+        assert send(listing, 0x102b, 0, remote.write(bytes(selected)))
+        send(listing, 0x100, 0x0d, 0)  # Enter
+        check(current_path() == str(paths[0]), 'Enter on file row activates the matching host buffer')
+        send(hwnd, NPP + 28, 0, 1)
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 1, 'Nested tab did not follow host activation')
+        remote.click_item(tab, 0x130a, 0)
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 0 and current_path() == str(paths[0]),
+                 'Tab did not restore the newly activated first row')
+        check(send(listing, 0x102c, 0, 3) == 3, 'file row activation updates the tab history')
+        assert send(listing, 0x102b, 1, remote.write(bytes(selected)))
+        send(listing, 0x100, 0x0d, 0)
+        assert current_path() == str(target)
         check(not u.GetDlgItem(panel, 203), 'language selector removed from panel')
         dialog = settings_window()
         combo = u.GetDlgItem(dialog, 302)
@@ -357,6 +386,11 @@ def main():
         send(hwnd, 0x111, 41003, 0)
         wait_for(lambda: labels()[0] == '项目 (1)', 'Closed file remained listed')
         check(True, 'close notification removes file')
+        send(hwnd, NPP + 28, 0, 1)
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 1, 'Nested tab did not follow host activation')
+        remote.click_item(tab, 0x130a, 0)
+        wait_for(lambda: current_path() == str(paths[0]), 'Tab did not fall back to its remaining open file')
+        check(row_text() == ['一.txt'], 'returning to a tab skips its closed document')
         # The selected tab is elsewhere: right-click must use the hit tab,
         # and override the shell dialog's previous location.
         for index, directory in ((0, project), (1, nested)):
@@ -375,10 +409,6 @@ def main():
             for char in name:
                 send(input_box, 0x102, ord(char), 1)
             u.PostMessageW(picker, 0x111, 1, 0)
-            def current_path():
-                active = send(hwnd, NPP + 60, 0, 0)
-                send(hwnd, NPP + 58, active, remote.address + 4096)
-                return remote.read_text()
             wait_for(lambda: current_path() == str(directory / name), 'Relative filename did not open in clicked folder')
             checks.append(f'right-click tab {index} opens file relative to its folder')
             send(hwnd, 0x111, 41003, 0)
@@ -433,14 +463,9 @@ def main():
         # Native control input generates WM_NOTIFY inside the host. Windows
         # does not support synthesizing WM_NOTIFY across process boundaries.
         remote.click_item(tab, 0x130a, 0)
-        selected = LVITEM(state=3, stateMask=3)
-        # The nested folder now owns its documents; select the parent's child.
+        # The nested folder now owns its documents; switching restores the parent's file.
         wait_for(lambda: bool(row_text()) and row_text()[0] == '一.txt', 'Folder tab did not change')
-        assert send(listing, 0x102b, 0, remote.write(bytes(selected)))
-        # Exercise native LVN_KEYDOWN without moving the user's real mouse.
-        send(listing, 0x100, 0x0d, 0)
-        wait_for(lambda: current_path() == str(paths[0]), 'Selected file did not activate')
-        checks.append('Enter on file row activates the matching host buffer')
+        assert current_path() == str(paths[0])
 
         rect = W.RECT()
         assert u.GetClientRect(listing, C.byref(rect)) and send(listing, 0x1004, 0, 0) == 1
@@ -522,6 +547,18 @@ def main():
         wait_for(lambda: send(hwnd, NPP + 57, buffer_id, 1) >> 30 == 0, 'Secondary view copy did not close')
         assert row_text().count(dirty.name) == 1
         checks.append('right-click closes the active view copy of a cloned file')
+
+        remote.click_item(tab, 0x130a, 1)
+        wait_for(lambda: current_path() == str(paths[1]), 'Nested tab did not activate its file')
+        send(hwnd, 0x111, 41003, 0)
+        wait_for(lambda: labels()[1] == 'nested (0)', 'Nested tab did not become empty')
+        remote.click_item(tab, 0x130a, 2)
+        wait_for(lambda: current_path() == str(paths[2]), 'Other tab did not activate its file')
+        remote.click_item(tab, 0x130a, 1)
+        wait_for(lambda: send(tab, 0x130b, 0, 0) == 1, 'Empty tab was not selected')
+        time.sleep(.2)  # Confirm the selection survives the deferred host refresh.
+        check(send(tab, 0x130b, 0, 0) == 1 and current_path() == str(paths[2]) and not row_text(),
+              'selecting an empty tab leaves the editor document unchanged')
 
         report = {'passed': len(checks), 'checks': checks, 'artifacts': str(base)}
         (base / 'result.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
