@@ -78,8 +78,13 @@ if ($VerifyPublished) {
     publicDownloadVerified = $publishedVerified
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$dist/release-manifest.json" -Encoding utf8NoBOM
 $notes = Join-Path $root "docs/releases/$version.md"
-if (-not (Test-Path -LiteralPath $notes)) { throw "Missing release notes: $notes" }
-Copy-Item -LiteralPath $notes -Destination "$dist/RELEASE-NOTES.md" -Force
+$releaseNotes = Join-Path $dist 'RELEASE-NOTES.md'
+if ((Test-Path -LiteralPath $notes -PathType Leaf) -and
+    -not [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($notes))) {
+    Copy-Item -LiteralPath $notes -Destination $releaseNotes -Force
+} else {
+    "Windows x64 release of folderpad++ $version." | Set-Content -LiteralPath $releaseNotes -Encoding utf8NoBOM
+}
 @"
 Add folderpad++ $version (x64)
 

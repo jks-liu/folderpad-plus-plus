@@ -16,15 +16,16 @@
 
 ## 日常发布
 
-先完成真实 Notepad++ 功能验证，再准备版本与发布说明。例如发布 `1.2.1`：
+以发布 `1.2.1` 为例，先完成真实 Notepad++ 功能验证，再更新版本。发布说明可选。
 
 ```powershell
 # 更新 src/version.h，不要求本地编译
 ./tools/version-bump.ps1 1.2.1
 
-# 编写 docs/releases/1.2.1.md，建议提供中英说明
 # 以下假定本次功能代码已提交
-git add src/version.h docs/releases/1.2.1.md
+git add src/version.h
+# 如已编写中英发布说明，可一并暂存
+# git add docs/releases/1.2.1.md
 git commit -m "Prepare release 1.2.1"
 git push
 
@@ -42,11 +43,11 @@ git push origin releases/v1.2.1
 | 阶段 | 检查或操作 |
 | --- | --- |
 | 检出 | 检出触发 tag 的代码，获取完整 Git 历史及 tag；不保留 Git 推送凭据 |
-| 校验 | 必须为指向提交的 tag（轻量或附注均可），严格命名为 `releases/vX.Y.Z`，版本与源码一致，指向当前检出及触发提交，发布说明存在且非空 |
+| 校验 | 必须为指向提交的 tag（轻量或附注均可），严格命名为 `releases/vX.Y.Z`，版本与源码一致，指向当前检出及触发提交 |
 | 编译 | 下载固定版本 llvm-mingw，编译 x64 DLL，运行路径模型测试 |
 | 脚本测试 | 在临时仓库中检查版本 CLI 与发布 tag 约束，不修改真实版本或 tag |
 | 打包 | 核对 DLL FileVersion/ProductVersion，生成两个 ZIP 和发布材料，校验包内 DLL、PE 位数与哈希 |
-| 上传 | 创建草稿 Release，以 `docs/releases/X.Y.Z.md` 为正文，上传全部附件 |
+| 上传 | 创建草稿 Release，使用打包后生成的 `dist/RELEASE-NOTES.md` 作为正文，上传全部附件 |
 | 公开 | 仅在草稿创建与附件上传命令成功后，将 Release 改为公开正式版本 |
 
 触发器的 `releases/v*.*.*` 是通配符，严格格式由 `tools/validate-release-tag.ps1` 检查。支持 lightweight tag 和 annotated tag；不接受前导零、预发布后缀或版本不一致；版本组件范围为 0–65535，与 Windows 版本资源约束一致。
@@ -63,7 +64,7 @@ git push origin releases/v1.2.1
 | `nppPluginList-entry-x64.json` | 官方 x64 插件列表条目；下载地址按实际运行仓库和 tag 生成 |
 | `release-manifest.json` | 版本、架构、DLL/ZIP 哈希、ZIP 内容及公网下载校验状态 |
 
-准备脚本还生成 `RELEASE-NOTES.md`（用于正文）和 `NPPPLUGINLIST-PR.md`（官方列表 PR 草稿），工作流不将其作为附件上传。
+准备脚本使用 `docs/releases/X.Y.Z.md` 生成 `dist/RELEASE-NOTES.md`。原文件缺失或仅含空白时，生成包含版本号和架构的默认正文。准备脚本还生成 `NPPPLUGINLIST-PR.md`（官方列表 PR 草稿），工作流不将这两个文件作为附件上传。
 
 清单中的 `publicDownloadVerified` 为 `false`，表示尚未执行公网下载比对，不表示包校验失败。发布后提交官方列表前，应下载冻结的 ZIP，对照 `SHA256SUMS.txt` 校验，并使用此次发布的列表条目。如在本地执行 `prepare-release.ps1 -VerifyPublished`，必须使用同一份发布 DLL 和两个 ZIP，不能用重新构建或压缩的文件替代。
 

@@ -2,7 +2,7 @@
 // Canonical version. Update via tools/version-bump.ps1.
 #define FOLDERPAD_VERSION_MAJOR 1
 #define FOLDERPAD_VERSION_MINOR 3
-#define FOLDERPAD_VERSION_PATCH 3
+#define FOLDERPAD_VERSION_PATCH 4
 #define FP_STRINGIFY_INNER(x) #x
 #define FP_STRINGIFY(x) FP_STRINGIFY_INNER(x)
 #define FP_WIDEN_INNER(x) L##x

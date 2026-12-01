@@ -40,3 +40,17 @@ GitHub有相关机制（比如CI），让其看到类似`releases/vx.x.x`的tag�
 选择tab后默认打开此tab最后打开的文件。
 
 将Other分为2个tab，一个对应打开的文件，一个对应新建的文件（即尚未保存到真实文件）
+
+
+2026年12月1日
+
+```
+Run ./tools/validate-release-tag.ps1 -Tag $env:RELEASE_TAG -ExpectedCommit $env:RELEASE_COMMIT
+Exception: D:\a\folderpad-plus-plus\folderpad-plus-plus\tools\validate-release-tag.ps1:27
+Line |
+  27 |      throw "Missing or empty release notes: $notes"
+     |      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | Missing or empty release notes: D:\a\folderpad-plus-plus\folderpad-plus-plus\docs\releases\1.3.3.md
+Error: Process completed with exit code 1.
+```
+请去除这个github ci限制

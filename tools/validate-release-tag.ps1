@@ -21,9 +21,4 @@ if ($ExpectedCommit) {
     $expected = & git -C $root rev-parse --verify "$ExpectedCommit^{commit}"
     if ($LASTEXITCODE -or $commit -ne $expected) { throw 'Release tag does not match the triggering commit.' }
 }
-$notes = Join-Path $root "docs/releases/$version.md"
-if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or
-    [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($notes))) {
-    throw "Missing or empty release notes: $notes"
-}
 Write-Host "Validated release tag: $Tag ($commit)"
